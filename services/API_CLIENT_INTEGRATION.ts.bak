@@ -1,0 +1,482 @@
+/**
+ * Updated LoginScreen with ShashaPay Backend Integration
+ * Copy this over your existing LoginScreen.tsx
+ */
+
+import React, { useState, useEffect } from 'react';
+import {
+  View,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  Alert,
+  ActivityIndicator,
+  KeyboardAvoidingView,
+  Platform,
+  ScrollView,
+  Dimensions,
+} from 'react-native';
+import { useNavigation } from '@react-navigation/native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { Ionicons } from '@expo/vector-icons';
+import ShashaPayAPI from './API_CLIENT';
+import { useTheme } from '../contexts/ThemeContext';
+import { COLORS, FONTS, SPACING, SHADOWS } from '../constants';
+
+const { width } = Dimensions.get('window');
+
+// Initialize API Client
+const api = new ShashaPayAPI({
+  baseURL: 'http://your-backend-url:5000/api', // Update with your backend URL
+  timeout: 30000,
+});
+
+export default function LoginScreen() {
+  const navigation = useNavigation<any>();
+  const { theme, colors } = useTheme();
+
+  const [formData, setFormData] = useState({
+    email: '',
+    password: '',
+    rememberMe: false,
+  });
+
+  const [loading, setLoading] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
+  const [errors, setErrors] = useState<Record<string, string>>({});
+
+  // Check if user is already logged in
+  useEffect(() => {
+    checkExistingSession();
+  }, []);
+
+  const checkExistingSession = async () => {
+    try {
+      const accessToken = await AsyncStorage.getItem('accessToken');
+      const refreshToken = await AsyncStorage.getItem('refreshToken');
+
+      if (accessToken && refreshToken) {
+        api.setTokens(accessToken, refreshToken);
+        
+        // Verify token is still valid
+        const response = await api.getProfile();
+        if (response.success) {
+          // User is already logged in
+          navigation.replace('HomeStack');
+        } else {
+          // Token invalid, clear storage
+          await AsyncStorage.removeItem('accessToken');
+          await AsyncStorage.removeItem('refreshToken');
+        }
+      }
+    } catch (error) {
+      console.log('No existing session');
+    }
+  };
+
+  const validateForm = () => {
+    const newErrors: Record<string, string> = {};
+
+    // Email validation
+    if (!formData.email) {
+      newErrors.email = 'Email is required';
+    } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(formData.email)) {
+      newErrors.email = 'Invalid email format';
+    }
+
+    // Password validation
+    if (!formData.password) {
+      newErrors.password = 'Password is required';
+    } else if (formData.password.length < 6) {
+      newErrors.password = 'Password must be at least 6 characters';
+    }
+
+    setErrors(newErrors);
+    return Object.keys(newErrors).length === 0;
+  };
+
+  const handleLogin = async () => {
+    if (!validateForm()) {
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const response = await api.login(formData.email, formData.password);
+
+      if (response.success && response.data?.tokens) {
+        const { accessToken, refreshToken } = response.data.tokens;
+        const { user } = response.data;
+
+        // Store tokens
+        api.setTokens(accessToken, refreshToken);
+        await AsyncStorage.setItem('accessToken', accessToken);
+        await AsyncStorage.setItem('refreshToken', refreshToken);
+
+        // Store user data
+        await AsyncStorage.setItem('user', JSON.stringify(user));
+
+        if (formData.rememberMe) {
+          await AsyncStorage.setItem('rememberEmail', formData.email);
+        }
+
+        Alert.alert('Success', 'Login successful!');
+        
+        // Check if user has completed KYC
+        const kycResponse = await api.getKYCStatus();
+        if (kycResponse.success) {
+          const kycStatus = kycResponse.data?.status;
+          
+          // Store KYC status
+          await AsyncStorage.setItem('kycStatus', kycStatus);
+
+          if (kycStatus === 'not_started' || kycStatus === 'pending') {
+            // Redirect to KYC screen
+            navigation.replace('KYCStack');
+          } else {
+            // Redirect to home
+            navigation.replace('HomeStack');
+          }
+        } else {
+          navigation.replace('HomeStack');
+        }
+      } else {
+        Alert.alert('Login Failed', response.message || 'Invalid credentials');
+      }
+    } catch (error: any) {
+      console.error('Login error:', error);
+
+      if (error.message?.includes('Account temporarily locked')) {
+        Alert.alert(
+          'Account Locked',
+          'Your account has been locked due to multiple failed login attempts. Please try again in 30 minutes.'
+        );
+      } else if (error.message?.includes('Account is')) {
+        Alert.alert('Account Error', error.message);
+      } else if (error.name === 'AbortError') {
+        Alert.alert('Timeout', 'Request took too long. Please check your internet connection.');
+      } else {
+        Alert.alert('Login Error', error.message || 'An error occurred. Please try again.');
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleForgotPassword = () => {
+    navigation.navigate('ForgotPasswordScreen');
+  };
+
+  const handleRegister = () => {
+    navigation.navigate('RegisterScreen');
+  };
+
+  return (
+    <KeyboardAvoidingView
+      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      style={{ flex: 1, backgroundColor: colors.background }}
+    >
+      <ScrollView
+        contentContainerStyle={{ flexGrow: 1 }}
+        showsVerticalScrollIndicator={false}
+      >
+        <View
+          style={{
+            flex: 1,
+            justifyContent: 'center',
+            paddingHorizontal: SPACING.md,
+            paddingVertical: SPACING.lg,
+          }}
+        >
+          {/* Header */}
+          <View style={{ marginBottom: SPACING.xl }}>
+            <Text
+              style={[
+                FONTS.heading3,
+                {
+                  color: colors.primary,
+                  textAlign: 'center',
+                  marginBottom: SPACING.sm,
+                },
+              ]}
+            >
+              Welcome to ShashaPay
+            </Text>
+            <Text
+              style={[
+                FONTS.body,
+                {
+                  color: colors.textSecondary,
+                  textAlign: 'center',
+                },
+              ]}
+            >
+              Sign in to your account to continue
+            </Text>
+          </View>
+
+          {/* Email Input */}
+          <View style={{ marginBottom: SPACING.md }}>
+            <Text
+              style={[
+                FONTS.label,
+                {
+                  color: colors.text,
+                  marginBottom: SPACING.xs,
+                },
+              ]}
+            >
+              Email Address
+            </Text>
+            <View
+              style={[
+                {
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  borderWidth: 1,
+                  borderColor: errors.email ? colors.error : colors.border,
+                  borderRadius: 8,
+                  paddingHorizontal: SPACING.md,
+                  backgroundColor: colors.input,
+                },
+                SHADOWS.small,
+              ]}
+            >
+              <Ionicons name="mail" size={20} color={colors.textSecondary} />
+              <TextInput
+                style={[
+                  FONTS.body,
+                  {
+                    flex: 1,
+                    marginLeft: SPACING.md,
+                    color: colors.text,
+                    paddingVertical: SPACING.md,
+                  },
+                ]}
+                placeholder="Enter your email"
+                placeholderTextColor={colors.placeholder}
+                value={formData.email}
+                onChangeText={(text) => {
+                  setFormData({ ...formData, email: text });
+                  if (errors.email) {
+                    setErrors({ ...errors, email: '' });
+                  }
+                }}
+                editable={!loading}
+                keyboardType="email-address"
+                autoCapitalize="none"
+              />
+            </View>
+            {errors.email && (
+              <Text
+                style={[
+                  FONTS.caption,
+                  {
+                    color: colors.error,
+                    marginTop: SPACING.xs,
+                  },
+                ]}
+              >
+                {errors.email}
+              </Text>
+            )}
+          </View>
+
+          {/* Password Input */}
+          <View style={{ marginBottom: SPACING.lg }}>
+            <Text
+              style={[
+                FONTS.label,
+                {
+                  color: colors.text,
+                  marginBottom: SPACING.xs,
+                },
+              ]}
+            >
+              Password
+            </Text>
+            <View
+              style={[
+                {
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  borderWidth: 1,
+                  borderColor: errors.password ? colors.error : colors.border,
+                  borderRadius: 8,
+                  paddingHorizontal: SPACING.md,
+                  backgroundColor: colors.input,
+                },
+                SHADOWS.small,
+              ]}
+            >
+              <Ionicons name="lock-closed" size={20} color={colors.textSecondary} />
+              <TextInput
+                style={[
+                  FONTS.body,
+                  {
+                    flex: 1,
+                    marginLeft: SPACING.md,
+                    color: colors.text,
+                    paddingVertical: SPACING.md,
+                  },
+                ]}
+                placeholder="Enter your password"
+                placeholderTextColor={colors.placeholder}
+                value={formData.password}
+                onChangeText={(text) => {
+                  setFormData({ ...formData, password: text });
+                  if (errors.password) {
+                    setErrors({ ...errors, password: '' });
+                  }
+                }}
+                editable={!loading}
+                secureTextEntry={!showPassword}
+              />
+              <TouchableOpacity onPress={() => setShowPassword(!showPassword)}>
+                <Ionicons
+                  name={showPassword ? 'eye' : 'eye-off'}
+                  size={20}
+                  color={colors.textSecondary}
+                />
+              </TouchableOpacity>
+            </View>
+            {errors.password && (
+              <Text
+                style={[
+                  FONTS.caption,
+                  {
+                    color: colors.error,
+                    marginTop: SPACING.xs,
+                  },
+                ]}
+              >
+                {errors.password}
+              </Text>
+            )}
+          </View>
+
+          {/* Remember Me & Forgot Password */}
+          <View
+            style={{
+              flexDirection: 'row',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              marginBottom: SPACING.lg,
+            }}
+          >
+            <TouchableOpacity
+              style={{ flexDirection: 'row', alignItems: 'center' }}
+              onPress={() =>
+                setFormData({ ...formData, rememberMe: !formData.rememberMe })
+              }
+            >
+              <View
+                style={{
+                  width: 20,
+                  height: 20,
+                  borderWidth: 2,
+                  borderColor: formData.rememberMe ? colors.primary : colors.border,
+                  borderRadius: 4,
+                  justifyContent: 'center',
+                  alignItems: 'center',
+                  marginRight: SPACING.sm,
+                  backgroundColor: formData.rememberMe ? colors.primary : 'transparent',
+                }}
+              >
+                {formData.rememberMe && (
+                  <Ionicons name="checkmark" size={16} color={colors.background} />
+                )}
+              </View>
+              <Text style={[FONTS.caption, { color: colors.textSecondary }]}>
+                Remember me
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity onPress={handleForgotPassword}>
+              <Text
+                style={[
+                  FONTS.caption,
+                  {
+                    color: colors.primary,
+                  },
+                ]}
+              >
+                Forgot Password?
+              </Text>
+            </TouchableOpacity>
+          </View>
+
+          {/* Login Button */}
+          <TouchableOpacity
+            style={[
+              {
+                backgroundColor: colors.primary,
+                paddingVertical: SPACING.md,
+                borderRadius: 8,
+                flexDirection: 'row',
+                justifyContent: 'center',
+                alignItems: 'center',
+                marginBottom: SPACING.lg,
+              },
+              SHADOWS.medium,
+              loading && { opacity: 0.6 },
+            ]}
+            onPress={handleLogin}
+            disabled={loading}
+          >
+            {loading && (
+              <ActivityIndicator
+                size="small"
+                color={colors.background}
+                style={{ marginRight: SPACING.sm }}
+              />
+            )}
+            <Text
+              style={[
+                FONTS.buttonText,
+                {
+                  color: colors.background,
+                },
+              ]}
+            >
+              {loading ? 'Signing In...' : 'Sign In'}
+            </Text>
+          </TouchableOpacity>
+
+          {/* Sign Up Link */}
+          <View
+            style={{
+              flexDirection: 'row',
+              justifyContent: 'center',
+              marginTop: SPACING.lg,
+            }}
+          >
+            <Text
+              style={[
+                FONTS.body,
+                {
+                  color: colors.textSecondary,
+                },
+              ]}
+            >
+              Don't have an account?{' '}
+            </Text>
+            <TouchableOpacity onPress={handleRegister}>
+              <Text
+                style={[
+                  FONTS.body,
+                  {
+                    color: colors.primary,
+                    fontWeight: '600',
+                  },
+                ]}
+              >
+                Sign Up
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </ScrollView>
+    </KeyboardAvoidingView>
+  );
+}
